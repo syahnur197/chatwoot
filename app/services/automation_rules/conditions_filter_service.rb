@@ -59,21 +59,23 @@ class AutomationRules::ConditionsFilterService < FilterService
   end
 
   def apply_filter(query_hash, current_index)
-    conversation_filter = @conversation_filters[query_hash['attribute_key']]
-    contact_filter = @contact_filters[query_hash['attribute_key']]
-    message_filter = @message_filters[query_hash['attribute_key']]
+    query_hash = query_hash.with_indifferent_access
+    attribute_key = query_hash[:attribute_key]
+    conversation_filter = @conversation_filters[attribute_key]
+    contact_filter = @contact_filters[attribute_key]
+    message_filter = @message_filters[attribute_key]
 
-    if query_hash['attribute_key'] == Captain::AutomationConditionService::ATTRIBUTE_KEY
+    if attribute_key == Captain::AutomationConditionService::ATTRIBUTE_KEY
       @query_string += captain_query_string(query_hash, current_index)
     elsif conversation_filter
-      @query_string += conversation_query_string('conversations', conversation_filter, query_hash.with_indifferent_access, current_index)
+      @query_string += conversation_query_string(conversation_filter, query_hash, current_index)
     elsif contact_filter
-      @query_string += contact_query_string(contact_filter, query_hash.with_indifferent_access, current_index)
+      attribute = filter_attribute(Contact.arel_table, contact_filter, attribute_key)
+      @query_string += attribute_filter_query(attribute, query_hash, current_index)
     elsif message_filter
-      @query_string += message_query_string(message_filter, query_hash.with_indifferent_access, current_index)
-    elsif custom_attribute(query_hash['attribute_key'], @account, query_hash['custom_attribute_type'])
-      # send table name according to attribute key right now we are supporting contact based custom attribute filter
-      @query_string += custom_attribute_query(query_hash.with_indifferent_access, query_hash['custom_attribute_type'], current_index)
+      @query_string += message_query_string(message_filter, query_hash, current_index)
+    elsif custom_attribute(attribute_key, @account, query_hash[:custom_attribute_type])
+      @query_string += custom_attribute_query(query_hash, query_hash[:custom_attribute_type], current_index)
     end
   end
 
@@ -116,59 +118,45 @@ class AutomationRules::ConditionsFilterService < FilterService
 
   def message_query_string(current_filter, query_hash, current_index)
     attribute_key = query_hash['attribute_key']
-    query_operator = query_hash['query_operator']
-
     attribute_key = 'processed_message_content' if attribute_key == 'content'
     attribute_key = 'private' if attribute_key == 'private_note'
 
-    filter_operator_value = filter_operation(query_hash, current_index)
-
-    case current_filter['attribute_type']
-    when 'standard'
-      if current_filter['data_type'] == 'text'
-        " LOWER(messages.#{attribute_key}) #{filter_operator_value} #{query_operator} "
-      else
-        " messages.#{attribute_key} #{filter_operator_value} #{query_operator} "
-      end
-    end
+    messages = Message.arel_table
+    attribute = messages[attribute_key]
+    attribute = messages.lower(attribute) if current_filter['data_type'] == 'text'
+    attribute_filter_query(attribute, query_hash, current_index, message_id: messages[:id])
   end
 
-  # This will be used in future for contact automation rule
-  def contact_query_string(current_filter, query_hash, current_index)
+  def conversation_query_string(current_filter, query_hash, current_index)
     attribute_key = query_hash['attribute_key']
-    query_operator = query_hash['query_operator']
-
-    filter_operator_value = filter_operation(query_hash, current_index)
-
-    case current_filter['attribute_type']
-    when 'additional_attributes'
-      " contacts.additional_attributes ->> '#{attribute_key}' #{filter_operator_value} #{query_operator} "
-    when 'standard'
-      " contacts.#{attribute_key} #{filter_operator_value} #{query_operator} "
-    end
-  end
-
-  def conversation_query_string(table_name, current_filter, query_hash, current_index)
-    attribute_key = query_hash['attribute_key']
-    query_operator = query_hash['query_operator']
 
     if attribute_key == 'assignee_id' && query_hash['filter_operator'].in?(%w[is_present is_not_present])
-      return assignee_presence_filter(table_name, query_hash)
+      return assignee_presence_filter(Conversation.table_name, query_hash)
     end
 
     return " #{tag_filter_query(query_hash, current_index)} " if attribute_key == 'labels'
 
-    filter_operator_value = filter_operation(query_hash, current_index)
-
-    case current_filter['attribute_type']
-    when 'additional_attributes'
-      " #{table_name}.additional_attributes ->> '#{attribute_key}' #{filter_operator_value} #{query_operator} "
-    when 'standard'
-      " #{table_name}.#{attribute_key} #{filter_operator_value} #{query_operator} "
-    end
+    attribute = filter_attribute(Conversation.arel_table, current_filter, attribute_key)
+    attribute_filter_query(attribute, query_hash, current_index)
   end
 
   private
+
+  def filter_attribute(table, current_filter, attribute_key)
+    return table[attribute_key] unless current_filter['attribute_type'] == 'additional_attributes'
+
+    Arel::Nodes::InfixOperation.new('->>', table[:additional_attributes], Arel::Nodes.build_quoted(attribute_key))
+  end
+
+  def attribute_filter_query(attribute, query_hash, current_index, message_id: nil)
+    if query_hash[:filter_operator] == 'does_not_contain'
+      attribute = Conversation.arel_table.coalesce(attribute, Arel::Nodes.build_quoted(''))
+      # A conversation without any messages still has a row in the left join.
+      attribute = Arel::Nodes::Case.new.when(message_id.not_eq(nil)).then(attribute) if message_id
+    end
+
+    super(attribute, query_hash, current_index)
+  end
 
   def captain_indexes
     @captain_indexes ||= @rule.conditions.each_index.select do |index|

@@ -24,6 +24,16 @@ RSpec.describe ConversationMonitors::ProcessAutomationDeliveryJob do
     expect(delivery.reload.status).to eq('executed')
   end
 
+  it 'runs the linked automation when the contact has no phone number and the rule excludes a substring' do
+    conversation.contact.update!(phone_number: nil)
+    rule.update!(conditions: [{ attribute_key: 'phone_number', filter_operator: 'does_not_contain', values: ['123'], query_operator: nil }])
+
+    described_class.perform_now(delivery.id)
+
+    expect(delivery.reload.status).to eq('executed')
+    expect(conversation.reload.label_list).to include('refund')
+  end
+
   it 'executes once even when the delivery job is enqueued twice' do
     action_service = instance_double(AutomationRules::ActionService, perform: nil)
     allow(AutomationRules::ActionService).to receive(:new).and_return(action_service)

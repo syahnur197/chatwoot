@@ -63,6 +63,92 @@ RSpec.describe AutomationRules::ConditionsFilterService do
       end
     end
 
+    context 'when the phone number must not contain a substring' do
+      before do
+        rule.update!(conditions: [
+                       { 'attribute_key' => 'phone_number', 'filter_operator' => 'does_not_contain', 'values' => ['123'], 'query_operator' => nil }
+                     ])
+      end
+
+      it 'matches when the contact has no phone number' do
+        conversation.contact.update!(phone_number: nil)
+
+        expect(described_class.new(rule, conversation).perform).to be(true)
+      end
+
+      it 'matches when the phone number is an empty string' do
+        conversation.contact.update!(phone_number: '')
+
+        expect(described_class.new(rule, conversation).perform).to be(true)
+      end
+
+      it 'matches when the phone number lacks the substring' do
+        conversation.contact.update!(phone_number: '+441111111111')
+
+        expect(described_class.new(rule, conversation).perform).to be(true)
+      end
+
+      it 'does not match when the phone number contains the substring' do
+        conversation.contact.update!(phone_number: '+441234567890')
+
+        expect(described_class.new(rule, conversation).perform).to be(false)
+      end
+    end
+
+    context 'when another text condition excludes a substring' do
+      let(:exclusion) { { 'filter_operator' => 'does_not_contain', 'values' => ['example'], 'query_operator' => nil } }
+
+      it 'matches a missing contact email' do
+        conversation.contact.update!(email: nil)
+        rule.update!(conditions: [exclusion.merge('attribute_key' => 'email')])
+
+        expect(described_class.new(rule, conversation).perform).to be(true)
+      end
+
+      %w[company_name mail_subject referer].each do |attribute_key|
+        it "matches when #{attribute_key} is unset" do
+          rule.update!(conditions: [exclusion.merge('attribute_key' => attribute_key)])
+
+          expect(described_class.new(rule, conversation).perform).to be(true)
+        end
+      end
+
+      it 'does not match when the company name contains the substring' do
+        conversation.contact.update!(additional_attributes: { 'company_name' => 'EXAMPLE Corp' })
+        rule.update!(conditions: [exclusion.merge('attribute_key' => 'company_name')])
+
+        expect(described_class.new(rule, conversation).perform).to be(false)
+      end
+
+      it 'matches a message with no text' do
+        message.update!(content: nil)
+        rule.update!(conditions: [exclusion.merge('attribute_key' => 'content')])
+
+        expect(described_class.new(rule, conversation, message: message).perform).to be(true)
+      end
+
+      it 'does not match a message condition when there is no message' do
+        rule.update!(conditions: [exclusion.merge('attribute_key' => 'content')])
+
+        expect(described_class.new(rule, conversation).perform).to be(false)
+      end
+
+      %w[contact_attribute conversation_attribute].each do |attribute_model|
+        it "rechecks a custom #{attribute_model.humanize.downcase} when its value is set" do
+          create(:custom_attribute_definition, account: account, attribute_key: 'details',
+                                               attribute_model: attribute_model, attribute_display_type: 'text')
+          rule.update!(conditions: [exclusion.merge('attribute_key' => 'details', 'custom_attribute_type' => attribute_model)])
+
+          expect(described_class.new(rule, conversation).perform).to be(true)
+
+          record = attribute_model == 'contact_attribute' ? conversation.contact : conversation
+          record.update!(custom_attributes: { 'details' => 'EXAMPLE' })
+
+          expect(described_class.new(rule, conversation).perform).to be(false)
+        end
+      end
+    end
+
     context 'when conditions check assignee presence' do
       let(:agent_bot) { create(:agent_bot, account: account) }
 

@@ -46,6 +46,18 @@ RSpec.describe AutomationRules::ProcessPendingExecutionJob do
     expect(conversation.reload.label_list).to include('stale')
   end
 
+  it 'runs a rule that excludes a phone number substring after the contact number is cleared' do
+    conversation.contact.update!(phone_number: '+441111111111')
+    follow_up_rule.update!(conditions: [{ attribute_key: 'phone_number', filter_operator: 'does_not_contain', values: ['123'], query_operator: nil }])
+    row = follow_up_execution
+    conversation.contact.update!(phone_number: nil)
+
+    job.perform(row.reload)
+
+    expect(row.reload).to be_executed
+    expect(conversation.messages.outgoing.pluck(:content)).to include('Just checking in')
+  end
+
   it 'skips with rule_inactive when the rule was disabled' do
     rule.update!(active: false)
     job.perform(pending_execution.reload)

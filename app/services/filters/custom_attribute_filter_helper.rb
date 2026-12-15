@@ -24,21 +24,25 @@ module Filters::CustomAttributeFilterHelper
   def build_custom_attr_query(query_hash, current_index)
     validate_custom_attribute_values!(query_hash)
     validate_numeric_filter_operator!(query_hash[:filter_operator])
-    filter_operator_value = filter_operation(query_hash, current_index)
-    query_operator = query_hash[:query_operator]
     table_name = attribute_model == 'conversation_attribute' ? 'conversations' : 'contacts'
+    data_type = @attribute_data_type
 
-    query = if attribute_data_type == 'text'
-              ActiveRecord::Base.sanitize_sql_array(
-                ["LOWER(#{table_name}.custom_attributes ->> ?)::#{attribute_data_type} #{filter_operator_value} #{query_operator} ", @attribute_key]
-              )
+    query = if data_type == 'text'
+              custom_text_attribute_query(table_name, query_hash, current_index)
             else
+              filter_operator_value = filter_operation(query_hash, current_index)
               ActiveRecord::Base.sanitize_sql_array(
-                ["(#{table_name}.custom_attributes ->> ?)::#{attribute_data_type} #{filter_operator_value} #{query_operator} ", @attribute_key]
+                ["(#{table_name}.custom_attributes ->> ?)::#{data_type} #{filter_operator_value} #{query_hash[:query_operator]} ", @attribute_key]
               )
             end
 
-    query + not_in_custom_attr_query(table_name, query_hash, attribute_data_type)
+    query + not_in_custom_attr_query(table_name, query_hash, data_type)
+  end
+
+  def custom_text_attribute_query(table_name, query_hash, current_index)
+    table = Arel::Table.new(table_name)
+    attribute = Arel::Nodes::InfixOperation.new('->>', table[:custom_attributes], Arel::Nodes.build_quoted(@attribute_key))
+    attribute_filter_query(table.lower(attribute), query_hash, current_index)
   end
 
   def validate_numeric_filter_operator!(filter_operator)

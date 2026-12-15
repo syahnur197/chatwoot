@@ -246,6 +246,22 @@ describe AutomationRuleListener do
         )
       end
     end
+
+    context 'when the rule excludes a phone number substring' do
+      it 'runs the action for a contact without a phone number' do
+        allow(AutomationRules::ConditionsFilterService).to receive(:new).and_call_original
+        allow(AutomationRules::ActionService).to receive(:new).and_call_original
+        conversation.contact.update!(phone_number: nil)
+        automation_rule.update!(
+          conditions: [{ attribute_key: 'phone_number', filter_operator: 'does_not_contain', values: ['123'], query_operator: nil }],
+          actions: [{ action_name: 'add_label', action_params: ['no-phone-match'] }]
+        )
+
+        listener.message_created(event)
+
+        expect(conversation.reload.label_list).to contain_exactly('no-phone-match')
+      end
+    end
   end
 
   describe 'delayed rules' do

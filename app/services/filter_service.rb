@@ -141,6 +141,12 @@ class FilterService
 
   private
 
+  def attribute_filter_query(attribute, query_hash, current_index)
+    attribute_sql = Arel::Nodes::Grouping.new(attribute).to_sql
+    operator_sql = filter_operation(query_hash, current_index)
+    " #{attribute_sql} #{operator_sql} #{query_hash[:query_operator]} "
+  end
+
   def standard_attribute_data_type(attribute_key)
     @filters.each_value do |section|
       return section.dig(attribute_key, 'data_type') if section.is_a?(Hash) && section.key?(attribute_key)
